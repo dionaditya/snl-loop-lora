@@ -88,7 +88,7 @@ lines += ["", "## Usage", "", "```python",
   "from transformers import AutoModelForCausalLM, AutoTokenizer",
   "tok = AutoTokenizer.from_pretrained('sensenova/SenseNova-Loop-9B', trust_remote_code=True)",
   "base = AutoModelForCausalLM.from_pretrained('sensenova/SenseNova-Loop-9B', trust_remote_code=True, dtype='bfloat16')",
-  "model = PeftModel.from_pretrained(base, 'dionaditya/sensenova-loop-9b-lora-32k')",
+  "model = PeftModel.from_pretrained(base, '" + repo + "')",
   "```",
   "",
   "Requires `transformers==5.18.0` — the remote modelling code uses",
@@ -103,7 +103,7 @@ print("card written", len(lines), "lines")
 PY
 
 echo "== upload adapter dir =="
-"$HF" upload "$REPO" "$ADAPTER_DIR" . --repo-type model --exclude "checkpoint-*" 2>&1 | tail -3
+"$HF" upload "$REPO" "$ADAPTER_DIR" . --repo-type model --exclude "checkpoint-*" --exclude "train_metrics.json" 2>&1 | tail -3
 
 echo "== upload model card =="
 "$HF" upload "$REPO" "$ADAPTER_DIR/README.md" README.md --repo-type model 2>&1 | tail -2

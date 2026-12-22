@@ -563,7 +563,10 @@ def main(argv=None) -> int:
     # final save
     model.save_pretrained(args.output_dir)
     tok.save_pretrained(args.output_dir)
-    metrics = dict(args=vars(args), steps=step, tokens_seen=tok_seen,
+    _args = dict(vars(args))
+    if _args.get("hf_token"):  # never persist the token into metrics/card artifacts
+        _args["hf_token"] = "[REDACTED]"
+    metrics = dict(args=_args, steps=step, tokens_seen=tok_seen,
                    last_eval_loss=last_eval, history=history,
                    peak_vram_gib=(round(torch.cuda.max_memory_allocated() / 2**30, 2)
                                   if torch.cuda.is_available() else None))
