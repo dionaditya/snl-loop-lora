@@ -8,6 +8,21 @@ that **no sample is truncated**: conversations are kept whole up to a long windo
 - adapter: https://huggingface.co/dionaditya/sensenova-loop-9b-longctx-lora
 - box: CloudRift RTX 4090 24 GB (sm_89), $0.39/h
 
+## Results — run of 2026-12-22
+
+| item | value |
+|---|---|
+| run | 180 steps × 32,768 tok/step, 16k window, no truncation, full-window samples only (≥2048 tok) |
+| throughput | ~600 tok/s, ~57 s/step, peak 20.0 GiB VRAM |
+| tokens seen | 6.45M in 177 min |
+| eval loss | 0.3211 (s60) → 0.2970 (s120) → **0.2930 (s180)** |
+| adapter | r=32 α=64, 4-bit NF4 base, segment checkpointing + CPU offload |
+| uploaded | HF repo verified: adapter_model.safetensors 346 MB, tokenizer, card (7 files) |
+
+Note: the first HF upload was rejected by the Hub secret scanner — the
+`hf_token` argument had been persisted into `train_metrics.json`. It is now
+redacted in the trainer and `train_metrics.json` is excluded from uploads.
+
 ## What the model is
 
 9.41B params, custom code (`trust_remote_code`), Qwen3.5 hybrid text backbone:
