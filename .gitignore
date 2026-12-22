@@ -1,0 +1,10 @@
+.venv/
+out/
+data/
+data_long/
+data_16k/
+data_smoke/
+logs/
+.hf/
+__pycache__/
+*.pyc
