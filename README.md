@@ -23,6 +23,21 @@ Note: the first HF upload was rejected by the Hub secret scanner — the
 `hf_token` argument had been persisted into `train_metrics.json`. It is now
 redacted in the trainer and `train_metrics.json` is excluded from uploads.
 
+## Run on Apple Silicon
+
+`run_mac.sh` builds llama.cpp with the `sensenova_loop` PR (#32588), downloads the
+prebuilt Q4_K_M GGUF of this LoRA, and chats/serves it over Metal:
+
+```bash
+./run_mac.sh --check          # env sanity check
+./run_mac.sh                  # chat
+./run_mac.sh --server         # OpenAI-compatible API on :8080
+./run_mac.sh --from-lora      # local merge+convert instead of the prebuilt GGUF
+```
+
+Prebuilt GGUF: https://huggingface.co/dionaditya/sensenova-loop-9b-longctx-lora-gguf
+(merge path: `scripts/merge_lora.py`, streaming and transformers-free).
+
 ## What the model is
 
 9.41B params, custom code (`trust_remote_code`), Qwen3.5 hybrid text backbone:
