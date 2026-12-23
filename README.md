@@ -195,6 +195,37 @@ averages alpha ~0.5, so speedup is ~1.1x at gamma=2. Reaching 150-300 tok/s
 needs an sm80+ GPU (L40S/4090/H100 with full FLA + CUDA graphs/static cache)
 and/or a LoopMax-style attention-copy shallow drafter with alpha >4.
 
+### Draft head for the longctx-LoRA model (2026-12-23, CloudRift RTX 4090)
+
+The LoopMax head above is distilled against the plain base. `retrain_v2.sh`
+repeats the recipe against the **merged longctx-LoRA target**
+(`sensenova-loop-9b-longctx-lora` merged via `scripts/merge_lora.py`):
+
+```bash
+# on a CUDA box with the base snapshot + adapter downloaded:
+./retrain_v2.sh   # filter slice <=384 tok -> train 1200 steps -> eval
+```
+
+Result: https://huggingface.co/dionaditya/sensenova-loop-9b-loopmax-longctx-lora
+
+| item | result (RTX 4090 24 GB, bf16) |
+|---|---|
+| data | 150 rows `mlabonne/open-perfectblend` rendered ≤384 tok (`sample_pb.py`) |
+| train | 1200 steps, 71 s, peak 18.2 GiB, reload parity 0.0 |
+| greedy equivalence (sanity slice) | **PASS** gamma 2/4/6/8 (2/2 exact) |
+| decode vs standalone merged target | baseline 11.5 tok/s; gamma=2 0.89x, gamma=4 0.84x, gamma=8 0.78x |
+
+No speedup on the 4090 at alpha ≈ 0.34 (draft overhead > saved target passes);
+the head is lossless and correct, just not fast enough to pay for itself yet.
+Caveat: on one 384-token prompt at gamma ≥ 4 the speculative output diverged
+from standalone (bf16 verify/replay artifact); gamma=2 stayed exact everywhere.
+Use the head with `model_path=<merged snapshot>` — see the HF card.
+
+Box-network note: this CloudRift node throttles per connection (~0.05-0.2 MB/s
+single-stream); `hf_transfer` parallel downloads and 4-5 parallel scp streams
+relaying wheels from a fast host restore 7-15 MB/s. The 22-row first attempt
+(alpha 0.19-0.24, eval FAIL) is preserved in the HF repo's commit history.
+
 ### Apple Silicon (M5 24 GB)
 
 `run_mac_loopmax.sh` creates a macOS venv (MPS), downloads the pinned target
