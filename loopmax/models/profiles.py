@@ -163,7 +163,80 @@ def _enforce_sensenova_precision(model, device) -> None:
             param.data = param.data.to(device=device, dtype=torch.float32)
 
 
-def load_model(profile: TargetProfile, path: Path, *, device, dtype, token: Optional[str] = None):
+
+
+def apply_lora_adapter(model, lora_path, *, token: Optional[str] = None) -> int:
+    """Apply a PEFT LoRA adapter in memory onto a loaded target model.
+
+    No PEFT dependency and no second 18 GB checkpoint on disk: adapter A/B
+    tensors are read from safetensors and merged into matching ``nn.Linear``
+    parameters in place (delta = B @ A * lora_alpha / r), matching PEFT's
+    ``merge_and_unload`` arithmetic in FP32 before casting back to the weight
+    dtype.  ``lora_path`` may be a local directory or a HF repo id containing
+    ``adapter_config.json`` and ``adapter_model.safetensors``.
+    """
+    import json
+    from pathlib import Path
+    import torch
+
+    p = Path(str(lora_path)).expanduser()
+    if not (p / "adapter_config.json").exists():
+        from huggingface_hub import snapshot_download
+
+        p = Path(snapshot_download(
+            str(lora_path),
+            allow_patterns=["adapter_config.json", "adapter_model.safetensors"],
+            token=token or os.environ.get("HF_TOKEN") or None,
+        ))
+    cfg = json.loads((p / "adapter_config.json").read_text())
+    if cfg.get("peft_type", "LORA") != "LORA":
+        raise ValueError(f"Unsupported adapter type: {cfg.get('peft_type')}")
+    if cfg.get("use_dora"):
+        raise NotImplementedError("DoRA adapters are not supported; merge offline with PEFT")
+    r = int(cfg["r"])
+    alpha = float(cfg.get("lora_alpha", r))
+    scale = alpha / r
+    adapter_file = p / "adapter_model.safetensors"
+    if not adapter_file.exists():
+        raise FileNotFoundError(f"Missing adapter_model.safetensors in {p}")
+
+    from safetensors import safe_open
+
+    pairs: Dict[str, Dict[str, torch.Tensor]] = {}
+    with safe_open(str(adapter_file), framework="pt", device="cpu") as handle:
+        for key in handle.keys():
+            if ".lora_A." not in key and ".lora_B." not in key:
+                continue
+            stem, which = key.rsplit(".lora_", 1)
+            which = which.split(".")[0]
+            pairs.setdefault(stem, {})[which] = handle.get_tensor(key)
+    params = dict(model.named_parameters())
+    device = next(model.parameters()).device
+    applied = 0
+    for stem, ab in pairs.items():
+        if "A" not in ab or "B" not in ab:
+            raise ValueError(f"Incomplete LoRA pair for {stem}")
+        name = stem
+        for prefix in ("base_model.model.", "base_model."):
+            if name.startswith(prefix):
+                name = name[len(prefix):]
+                break
+        candidates = [name, f"model.{name}", f"model.language_model.{name}"]
+        target_name = next((c for c in candidates if c in params), None)
+        if target_name is None:
+            raise KeyError(f"No target parameter for LoRA tensor {stem} (tried {candidates[:2]})")
+        param = params[target_name]
+        a = ab["A"].to(device=device, dtype=torch.float32)
+        b = ab["B"].to(device=device, dtype=torch.float32)
+        delta = (b @ a) * scale
+        if delta.shape != param.shape:
+            raise ValueError(f"LoRA delta shape {tuple(delta.shape)} != {target_name} {tuple(param.shape)}")
+        param.data.add_(delta.to(device=param.device, dtype=param.dtype))
+        applied += 1
+    return applied
+
+
+def load_model(profile: TargetProfile, path: Path, *, device, dtype, token: Optional[str] = None, lora_adapter: Optional[str] = None):
     """Load the frozen target model for the given profile."""
     if profile.architecture == "sensenova_loop":
         import torch
@@ -184,6 +257,10 @@ def load_model(profile: TargetProfile, path: Path, *, device, dtype, token: Opti
         from .fast_linear import patch_linear_attention
         from .fast_norm import patch_rmsnorm
 
+        if lora_adapter:
+            n = apply_lora_adapter(model, lora_adapter, token=token)
+            # LoRA targets exclude mHC, but re-enforce FP32 after in-place updates.
+            _enforce_sensenova_precision(model, device)
         patch_mhc_modules(model)
         patch_linear_attention(model)
         if device.type == "cuda":

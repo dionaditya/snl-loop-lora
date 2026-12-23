@@ -38,6 +38,7 @@ LOAD_4BIT="${LOAD_4BIT:-1}"
 EVAL_EVERY="${EVAL_EVERY:-100}"
 SAVE_EVERY="${SAVE_EVERY:-100}"
 OUT_DIR="$W/out/snl-loop-lora"
+DATA_DIR="${DATA_DIR:-$W/data}"
 
 say "=== chain start (host $(hostname)) ==="
 tg "SenseNova-Loop-9B long-context LoRA started
@@ -46,8 +47,12 @@ box: RTX 4090 24GB (CloudRift, \$0.39/h)"
 
 # ---------------------------------------------------------------- 1. data ---
 say "stage data: max_seq_len=$MAX_SEQ_LEN budget=$TOKEN_BUDGET rows/source=$ROWS_PER_SOURCE"
+if [ "${SKIP_DATA:-0}" = "1" ] && [ -s "$W/data/manifest.json" ]; then
+  say "SKIP_DATA=1 and data/manifest.json present -> reusing existing data"
+  DATA_RC=0
+else
 python -u prepare_data.py \
-  --out-dir "$W/data" \
+  --out-dir "$DATA_DIR" \
   --model-id "$MODEL_ID" \
   --max-seq-len "$MAX_SEQ_LEN" \
   --token-budget "$TOKEN_BUDGET" \
@@ -55,17 +60,18 @@ python -u prepare_data.py \
   --valid-rows "$VALID_ROWS" \
   > "$W/logs/prepare.log" 2>&1
 DATA_RC=$?
+fi
 say "CHAIN_DATA_EXIT=$DATA_RC"
 [ "$DATA_RC" = "0" ] || { tg "DATA STAGE FAILED rc=$DATA_RC"; say "CHAIN_END"; exit "$DATA_RC"; }
-python - <<'PY'
-import json
-m=json.load(open('data/manifest.json'))
+python - "$DATA_DIR/manifest.json" <<'PY'
+import json, sys
+m=json.load(open(sys.argv[1]))
 print(f"data: train={m['train_rows']} valid={m['valid_rows_out']} "
       f"tokens={m['total_tokens']/1e6:.1f}M p50={m['length_p50']} p99={m['length_p99']} max={m['length_max']}")
 PY
 
 TRAIN_ARGS=(
-  --model-id "$MODEL_ID" --data-dir "$W/data" --output-dir "$OUT_DIR"
+  --model-id "$MODEL_ID" --data-dir "$DATA_DIR" --output-dir "$OUT_DIR"
   --max-seq-len "$MAX_SEQ_LEN" --tokens-per-step "$TOKENS_PER_STEP"
   --lora-r "$LORA_R" --lora-alpha "$LORA_ALPHA" --lr "$LR"
   --segment-layers "$SEGMENT_LAYERS" --eval-rows 8
@@ -76,19 +82,28 @@ TRAIN_ARGS=(
 
 # --------------------------------------------------------------- 2. smoke ---
 say "stage smoke: 6 steps to measure tok/s and peak VRAM"
+if [ "${SKIP_SMOKE:-0}" = "1" ]; then
+  say "SKIP_SMOKE=1 -> skipping smoke"
+  SMOKE_RC=0
+  SMOKE_LINE="skipped (previous run measured ~600 tok/s on the long-sample subset)"
+  PEAK=""
+else
 python -u train_snl_lora.py "${TRAIN_ARGS[@]}" \
   --max-steps 6 --eval-every 0 --save-every 0 \
   --output-dir "$W/out/smoke" > "$W/logs/smoke.log" 2>&1
 SMOKE_RC=$?
+fi
 say "CHAIN_SMOKE_EXIT=$SMOKE_RC"
-SMOKE_LINE=$(grep -oE "step 6/6 loss=[0-9.]+ tok=[0-9]+ [0-9]+ tok/s [0-9.]+s .*" "$W/logs/smoke.log" | tail -1)
-PEAK=$(grep -oE "peak=[0-9.]+GiB" "$W/logs/smoke.log" | tail -1)
+if [ "${SKIP_SMOKE:-0}" != "1" ]; then
+  SMOKE_LINE=$(grep -oE "step 6/6 loss=[0-9.]+ tok=[0-9]+ [0-9]+ tok/s [0-9.]+s .*" "$W/logs/smoke.log" | tail -1)
+  PEAK=$(grep -oE "peak=[0-9.]+GiB" "$W/logs/smoke.log" | tail -1)
+fi
 say "smoke: ${SMOKE_LINE:-no line} ${PEAK}"
 tg "smoke done (rc=$SMOKE_RC)
 ${SMOKE_LINE:-no progress line}
 ${PEAK:-}"
 if [ "$SMOKE_RC" != "0" ]; then
-  tail -30 "$W/logs/smoke.log" | tg "SMOKE FAILED — tail:
+  tg "SMOKE FAILED — tail:
 $(tail -20 "$W/logs/smoke.log")"
   say "CHAIN_END"
   exit "$SMOKE_RC"
@@ -110,7 +125,7 @@ $(grep -oE 'done: .*' "$W/logs/train.log" | tail -1)"
 
 # ------------------------------------------------------------- 4. upload ----
 say "stage upload: HF + code"
-HF_REPO="${HF_REPO:-dionaditya/sensenova-loop-9b-lora-32k}" ADAPTER_DIR="$OUT_DIR" \
+HF_REPO="${HF_REPO:-dionaditya/sensenova-loop-9b-longctx-lora}" ADAPTER_DIR="$OUT_DIR" \
   bash "$W/upload_hf.sh" > "$W/logs/upload.log" 2>&1
 UP_RC=$?
 say "CHAIN_UPLOAD_EXIT=$UP_RC"
@@ -118,5 +133,5 @@ tail -5 "$W/logs/upload.log"
 say "CHAIN_END"
 tg "CHAIN END (upload rc=$UP_RC)
 adapter: $OUT_DIR
-repo: https://huggingface.co/${HF_REPO:-dionaditya/sensenova-loop-9b-lora-32k}
+repo: https://huggingface.co/${HF_REPO:-dionaditya/sensenova-loop-9b-longctx-lora}
 $(tail -3 "$W/logs/upload.log")"
