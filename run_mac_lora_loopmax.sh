@@ -91,8 +91,12 @@ PY
 
 download_assets() {
   source "$VENV/bin/activate"
-  if [ ! -f "$MODEL_PATH/config.json" ]; then
-    say "downloading $MODEL_REPO@$MODEL_REV -> $MODEL_PATH (~19 GB)"
+  # Guard on the merge-critical files, not just config.json: an interrupted
+  # earlier run can leave config.json behind while shards/index are missing.
+  # snapshot_download is idempotent — existing valid files are hash-skipped.
+  if [ ! -f "$MODEL_PATH/model.safetensors.index.json" ] \
+     || ! ls "$MODEL_PATH"/model-*.safetensors >/dev/null 2>&1; then
+    say "downloading/completing $MODEL_REPO@$MODEL_REV -> $MODEL_PATH (~19 GB total)"
     mkdir -p "$MODEL_PATH"
     python - "$MODEL_PATH" <<'PY'
 import os, sys
