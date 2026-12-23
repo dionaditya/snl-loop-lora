@@ -206,6 +206,15 @@ repeats the recipe against the **merged longctx-LoRA target**
 ./retrain_v2.sh   # filter slice <=384 tok -> train 1200 steps -> eval
 ```
 
+On Apple Silicon (M5 24 GB), `run_mac_lora_loopmax.sh` runs the whole local
+pipeline — download base + adapter + drafter, stream-merge, then bench/chat on
+MPS (gamma=2 default for exactness):
+
+```bash
+./run_mac_lora_loopmax.sh          # setup + download + merge + bench
+./run_mac_lora_loopmax.sh --chat   # interactive chat (gamma=2)
+```
+
 Result: https://huggingface.co/dionaditya/sensenova-loop-9b-loopmax-longctx-lora
 
 | item | result (RTX 4090 24 GB, bf16) |
