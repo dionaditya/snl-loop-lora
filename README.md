@@ -132,3 +132,83 @@ Measured on RTX 4090 24 GB, 16k window, seq-packed 2 samples/step (32k tokens),
   vocab logits never materialise for the whole sequence.
 - `train_snl_lora.py` logs every step with loss, tokens, tok/s, lr, peak VRAM,
   and evaluates on a held-out split every N steps.
+
+## LoopMax-style speculative decoding
+
+`loopmax/` is a vendored LoopMax adapter (Apache-2.0) plus a
+`SenseNovaLoopDecoder` registered for the new `sensenova/SenseNova-Loop-9B`
+profile in `loopmax/models/profiles.py` and `loopmax/inference/api.py`:
+
+- 56 execution slots (`0..3, 4..27 x2, 28..31`), dual-stream mHC kept FP32,
+  42 linear-attention recurrent slots + 14 full-attention KV slots.
+- `SenseNovaLoopDecoder.verify()` snapshots all linear conv/recurrent states,
+  rolls back full-attention KV and replays the accepted prefix when a draft is
+  rejected; cursor invariant raises on desync.
+- `train_sensenova_drafter.py` trains a ~12M-param draft head against frozen
+  target hidden states (KL + CE + optional acceptance loss, BF16, gradient
+  checkpointing, checkpoint save/load parity check).
+- `eval_sensenova_loopmax.py` checks greedy exact equivalence and prefill KLD,
+  then benchmarks TTFT, decode tok/s, alpha/tau, draft overhead, rollbacks and
+  speedup for `gamma in {2,4,6,8}` with CUDA event timing.
+- `train_and_eval.sh` is the single-box CUDA runbook (sanity check → snapshot
+  → sanity distillation → benchmark).
+
+See `SENSENOVA_LOOPMAX_AUDIT.md` for the architecture/state-handoff audit,
+EOS IDs (`248046` `<|im_end|>`, `248044` `<|endoftext|>`), shape assumptions
+to verify on first run, and rollback/failure modes.
+
+Local CPU parity test:
+
+```bash
+USE_HUB_KERNELS=0 /root/.venvs/snl/bin/python tests/test_sensenova_loopmax.py
+```
+
+GPU run (L40S 48 GB or larger recommended for bf16 9B target):
+
+```bash
+./train_and_eval.sh
+```
+
+### V100-SXM3-32GB measured run (2026-12-23, all code in this repo)
+
+Hardware/toolchain: Tesla V100-SXM3-32GB (sm_70), torch 2.10.0+cu126,
+transformers 5.18.0, fp16 (V100 has no bf16 tensor cores; torch 2.11 dropped
+sm_70), fla-core 3.6 (fused recurrent kernels) + fast mHC/linear/RMSNorm/
+rollback patches. Drafter: 33.6M-param draft head trained 1200 steps on 120
+open-perfectblend rows (`--hidden-weight 0`).
+
+| item | result |
+|---|---|
+| greedy equivalence vs standalone target | **PASS** for gamma in {2,4,6,8} (2/2 prompts exact) |
+| prefill next-token parity | KLD 0.0, max logit diff 0.0 |
+| target-only decode | 7.09 tok/s (TTFT ~168 ms, CPU-launch bound) |
+| LoopMax gamma=2 | 8.05 tok/s, speedup 1.14x, alpha 0.51, tau 1.51 |
+| LoopMax gamma=4/6/8 | 7.35 / 7.14 / 6.96 tok/s (draft overhead grows with gamma) |
+| GPU kernel floor | L=1: 51 ms, L=9: 62 ms (only ~145 tok/s at alpha=8, unreachable with this head) |
+
+**Performance expectation on V100:** 150+ tok/s is not reachable on
+V100-SXM3-32GB with a lossless fp16 9B target: single-token weight streaming
+plus linear-attention kernels already cost ~51 ms GPU (~20 tok/s ceiling per
+full pass), and wall time is dominated by ~7k Python/kernel launches per
+forward. The measured LoopMax round costs ~170 ms and the lightweight head
+averages alpha ~0.5, so speedup is ~1.1x at gamma=2. Reaching 150-300 tok/s
+needs an sm80+ GPU (L40S/4090/H100 with full FLA + CUDA graphs/static cache)
+and/or a LoopMax-style attention-copy shallow drafter with alpha >4.
+
+### Apple Silicon (M5 24 GB)
+
+`run_mac_loopmax.sh` creates a macOS venv (MPS), downloads the pinned target
+and drafter from HF, and runs the same equivalence + benchmark or an
+interactive chat on MPS:
+
+```bash
+./run_mac_loopmax.sh --setup
+./run_mac_loopmax.sh --download
+./run_mac_loopmax.sh --bench      # short prompts (64 tok / 8 new) for 24 GB
+./run_mac_loopmax.sh --chat
+```
+
+MPS has no FLA/Triton, so linear attention uses the PyTorch fallback; expect
+much lower throughput than a CUDA box and keep prompts short on 24 GB unified
+memory.
+

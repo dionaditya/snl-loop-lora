@@ -1,6 +1,7 @@
 .venv/
 out/
-data/
+data/*
+!data/sanity_slice.jsonl
 data_long/
 data_16k/
 data_smoke/
