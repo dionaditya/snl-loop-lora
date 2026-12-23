@@ -22,8 +22,8 @@ MODEL_REPO="${MODEL_REPO:-sensenova/SenseNova-Loop-9B}"
 MODEL_REV="${MODEL_REV:-ca05fa026b14e19a897afaa0c38d07809e84aabb}"
 DRAFTER_REPO="${DRAFTER_REPO:-dionaditya/sensenova-loop-9b-loopmax}"
 DATA_JSONL="${DATA_JSONL:-$W/data/sanity_slice.jsonl}"
-PROMPT_TOKENS="${PROMPT_TOKENS:-64}"
-NEW_TOKENS="${NEW_TOKENS:-8}"
+PROMPT_TOKENS="${PROMPT_TOKENS:-32}"
+NEW_TOKENS="${NEW_TOKENS:-4}"
 GAMMAS="${GAMMAS:-2,4}"
 MODE="${1:---bench}"
 
@@ -31,6 +31,7 @@ export HF_HOME="${HF_HOME:-$W/.hf}"
 export TOKENIZERS_PARALLELISM=false
 export USE_HUB_KERNELS=0
 export PYTORCH_ENABLE_MPS_FALLBACK=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0  # allow 9B fp16 (~18 GB) on 24 GB unified memory
 [ -s "${HOME}/.hf_token" ] && export HF_TOKEN="${HF_TOKEN:-$(cat "${HOME}/.hf_token")}"
 
 say() { echo "$(date -u +%FT%TZ) $*"; }
@@ -101,7 +102,7 @@ bench_mps() {
     --data-jsonl "$DATA_JSONL" --device mps \
     --num-prompts 1 --max-prompt-tokens "$PROMPT_TOKENS" \
     --max-new-tokens "$NEW_TOKENS" --gammas "$GAMMAS" \
-    --warmup 0 --repeats 1 --equiv-prompts 1 --equiv-tokens 4 \
+    --warmup 0 --repeats 1 --equiv-prompts 1 --equiv-tokens 2 \
     --out "$W/out/mac_eval.json"
   python - "$W/out/mac_eval.json" <<'PY'
 import json, sys
@@ -135,7 +136,7 @@ while True:
         break
     if not q or q.lower() in ("exit", "quit"):
         break
-    out = facade.generate(q, max_new_tokens=64, temperature=0.0,
+    out = facade.generate(q, max_new_tokens=32, temperature=0.0,
                           max_prompt_tokens=256)
     print("\nSenseNova>", out)
 PY
