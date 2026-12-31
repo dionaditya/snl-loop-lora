@@ -23,10 +23,26 @@ from [github.com/dionaditya/snl-loop-lora](https://github.com/dionaditya/snl-loo
 | File | Format | Size | Notes |
 |---|---|---:|---|
 | `sensenova-loop-lora-Q4_K_M.gguf` | Q4_K_M | 5.82 GB | recommended for 24 GB Macs; mHC routing / conv / norms kept F32 |
+| `sensenova-loop-lora-Q2_K.gguf` | Q2_K | 2.91 GB | phone build (4 GB RAM class, e.g. iPhone 12 via LM Studio); all weights forced to Q2_K; mHC routing / conv / norms kept F32 |
 
 BF16 source was converted with llama.cpp PR [#32588](https://github.com/ggml-org/llama.cpp/pull/32588)
 (`sensenova_loop` arch + MTP), commit `0c2287f9c`, then quantized with the stock
 `llama-quantize` (no imatrix). Tokenizer + chat template embedded.
+
+The Q2_K file is a requantization of the Q4_K_M file (double quantization) with the
+same PR #32588 build — stock Q2_K rules keep the 248k-vocab output head at Q6_K and
+bump ffn_down/attn_v/qkv_gate, which lands at 3.35 GB, too heavy for 4 GB phones, so
+those are forced down as well:
+
+```bash
+llama-quantize --allow-requantize \
+  --output-tensor-type Q2_K --token-embedding-type Q2_K \
+  --tensor-type "ffn_down=Q2_K" --tensor-type "attn_qkv_gate=Q2_K" --tensor-type "attn_v=Q2_K" \
+  sensenova-loop-lora-Q4_K_M.gguf sensenova-loop-lora-Q2_K.gguf Q2_K
+```
+
+Result: 2.91 GB (2.65 bpw). Verified loading + coherent generation with the PR-branch
+`llama-cli`.
 
 ## Compatibility
 
@@ -56,6 +72,13 @@ Server mode (OpenAI-compatible):
 
 ```bash
 llama-server -m sensenova-loop-lora-Q4_K_M.gguf -ngl 99 -fa on -c 8192 --port 8080
+```
+
+On 4 GB-RAM phones (iPhone 12 class) use the Q2_K file instead and keep the context
+small (1–2k tokens) so the KV cache fits alongside the 2.91 GB of weights:
+
+```bash
+llama-cli -m sensenova-loop-lora-Q2_K.gguf -c 2048 -ngl 99 -fa on --jinja -n 256
 ```
 
 A ready-made Mac script (build + download + chat/server/one-shot) lives at
