@@ -18,6 +18,8 @@ GGUF builds of [dionaditya/sensenova-loop-9b-longctx-lora](https://huggingface.c
 (LoRA r=32, alpha=64, merged into the base weights with `scripts/merge_lora.py`
 from [github.com/dionaditya/snl-loop-lora](https://github.com/dionaditya/snl-loop-lora)).
 
+Fast direct mirror (Range-capable): <https://loop.qilion.web.id/gguf/>
+
 ## Files
 
 | File | Format | Size | Notes |
